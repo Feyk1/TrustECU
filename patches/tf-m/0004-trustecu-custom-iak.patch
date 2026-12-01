@@ -1,0 +1,57 @@
+diff --git a/platform/ext/common/provisioning.c b/platform/ext/common/provisioning.c
+index b212c14..fb76db0 100644
+--- a/platform/ext/common/provisioning.c
++++ b/platform/ext/common/provisioning.c
+@@ -47,6 +47,13 @@ __PACKED_STRUCT tfm_psa_rot_provisioning_data_t {
+ };
+ 
+ #ifdef TFM_DUMMY_PROVISIONING
++/* TrustECU B13: the custom per-device IAK private scalar is generated at build
++ * time (scripts/gen_iak.py) into trustecu_iak.h and injected here, replacing the
++ * shared TF-M dummy IAK. The key never leaves the secure world; only its public
++ * part is registered with the verifier. Production would provision it in OTP/HSM
++ * (ADR-008). */
++#include "trustecu_iak.h"
++
+ static const struct tfm_assembly_and_test_provisioning_data_t assembly_and_test_prov_data = {
+     ASSEMBLY_AND_TEST_PROV_DATA_MAGIC,
+     /* HUK */
+@@ -60,13 +67,8 @@ static const struct tfm_assembly_and_test_provisioning_data_t assembly_and_test_
+ 
+ static const struct tfm_psa_rot_provisioning_data_t psa_rot_prov_data = {
+     PSA_ROT_PROV_DATA_MAGIC,
+-    /* IAK */
+-    {
+-        0xA9, 0xB4, 0x54, 0xB2, 0x6D, 0x6F, 0x90, 0xA4,
+-        0xEA, 0x31, 0x19, 0x35, 0x64, 0xCB, 0xA9, 0x1F,
+-        0xEC, 0x6F, 0x9A, 0x00, 0x2A, 0x7D, 0xC0, 0x50,
+-        0x4B, 0x92, 0xA1, 0x93, 0x71, 0x34, 0x58, 0x5F
+-    },
++    /* IAK (TrustECU B13: generated per-device private scalar) */
++    TRUSTECU_IAK_PRIV_BYTES,
+     /* IAK len */
+     32,
+ #ifdef SYMMETRIC_INITIAL_ATTESTATION
+diff --git a/platform/ext/target/arm/mps2/an521/CMakeLists.txt b/platform/ext/target/arm/mps2/an521/CMakeLists.txt
+index 2929000..742a90c 100644
+--- a/platform/ext/target/arm/mps2/an521/CMakeLists.txt
++++ b/platform/ext/target/arm/mps2/an521/CMakeLists.txt
+@@ -28,6 +28,18 @@ target_sources(tfm_s
+         ${CMAKE_CURRENT_SOURCE_DIR}/cmsis_core/startup_an521.c
+ )
+ 
++# TrustECU B13: expose the build-time generated custom IAK header to the SPE
++# provisioning code (platform/ext/common/provisioning.c includes trustecu_iak.h,
++# compiled into platform_s). The directory is supplied by the build
++# (scripts/build.sh -> gen_iak.py). The header holds a generated test private
++# scalar, never committed (ADR-008).
++if(TRUSTECU_IAK_INCLUDE_DIR)
++    target_include_directories(platform_s
++        PRIVATE
++            ${TRUSTECU_IAK_INCLUDE_DIR}
++    )
++endif()
++
+ # Use the common scatter file for Isolation L1 to L3
+ target_add_scatter_file(tfm_s
+     $<$<C_COMPILER_ID:ARMClang>:${CMAKE_BINARY_DIR}/generated/platform/ext/common/armclang/tfm_isolation_s.sct>

@@ -1,0 +1,21 @@
+#-------------------------------------------------------------------------------
+# TrustECU vehicle_policy manifest list entry.
+#
+# SPDX-License-Identifier: Apache-2.0
+#-------------------------------------------------------------------------------
+
+{
+  "manifest_list": [
+    {
+      "description": "TrustECU vehicle_policy partition",
+      "manifest": "tfm_vehicle_policy.yaml",
+      "output_path": "vehicle_policy",
+      "conditional": "TFM_PARTITION_VEHICLE_POLICY",
+      "linker_pattern": {
+          "library_list": [
+            "*tfm_*partition_vehicle_policy.*"
+          ]
+      }
+    }
+  ]
+}

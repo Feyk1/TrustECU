@@ -1,0 +1,95 @@
+site_name: TrustECU
+site_description: Trusted Vehicle Gateway — TrustZone-M / TF-M on QEMU AN521
+site_author: Francisco Torres
+site_url: https://feyk1.github.io/TrustECU/
+repo_url: https://github.com/Feyk1/TrustECU
+repo_name: Feyk1/TrustECU
+docs_dir: docs
+site_dir: site
+use_directory_urls: true
+
+theme:
+  name: material
+  language: en
+  features:
+    - navigation.sections
+    - navigation.top
+    - content.code.copy
+    - search.suggest
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+
+plugins:
+  - search
+
+# Internal documents are kept in the repository but excluded from the public site.
+exclude_docs: |
+  /00-project-brief.md
+  /02-plan.md
+  /03-progress-log.md
+  /05-engineering-handbook.md
+  /06-agent-workflow.md
+  /10-parallel-execution.md
+  /13-technical-review.md
+  /README.md
+  /requirements.txt
+  /adr/000-template.md
+  /plans/
+  /templates/
+
+nav:
+  - Home: index.md
+  - Why it matters: 15-why-it-matters.md
+  - Architecture: 01-architecture.md
+  - Status: 07-status.md
+  - Threat model: 11-threat-model.md
+  - Demo script: 12-demo-script.md
+  - Decisions:
+      - Overview: 04-decisions.md
+      - ADR index: adr/README.md
+      - "ADR-001 Platform": adr/adr-001-platform-qemu-an521.md
+      - "ADR-002 Secure environment": adr/adr-002-secure-environment.md
+      - "ADR-003 vehicle_policy API": adr/adr-003-vehicle-policy-api.md
+      - "ADR-004 Command authentication": adr/adr-004-command-authentication.md
+      - "ADR-005 OTA": adr/adr-005-ota-fwu.md
+      - "ADR-006 Attestation": adr/adr-006-attestation.md
+      - "ADR-007 Host tooling": adr/adr-007-host-dashboard.md
+      - "ADR-008 Provisioning and limits": adr/adr-008-provisioning-and-limits.md
+      - "ADR-009 Challenge-response": adr/adr-009-challenge-response.md
+      - "ADR-010 Attestation gate": adr/adr-010-attestation-gate.md
+      - "ADR-011 Challenge-response API": adr/adr-011-challenge-response-api.md
+      - "ADR-012 Hardware ID TLV": adr/adr-012-hardware-id-tlv.md
+      - "ADR-013 NS image encryption": adr/adr-013-ns-image-encryption.md
+      - "ADR-014 Custom IAK": adr/adr-014-custom-iak-provisioning.md
+      - "Project decisions": 14-project-decisions.md

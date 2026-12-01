@@ -1,0 +1,4 @@
+# Documentation site dependencies.
+# Install with: python3 -m pip install -r docs/requirements.txt
+mkdocs==1.6.1
+mkdocs-material==9.8.2

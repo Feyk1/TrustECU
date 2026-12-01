@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 420" role="img" aria-labelledby="title desc">
+  <title id="title">Secure world versus non-secure world</title>
+  <desc id="desc">The non-secure world is the larger attack surface and can only ask. The secure world holds the keys, policy and counters and makes the decision.</desc>
+  <style>
+    .box { stroke: #334155; stroke-width: 2; rx: 14; ry: 14; }
+    .ns { fill: #fee2e2; }
+    .s { fill: #dcfce7; }
+    .host { fill: #e0e7ff; }
+    .title { font: bold 18px sans-serif; fill: #0f172a; }
+    .label { font: 14px sans-serif; fill: #1e293b; }
+    .small { font: 12px sans-serif; fill: #334155; }
+    .arrow { stroke: #475569; stroke-width: 2; marker-end: url(#arrowhead); }
+  </style>
+  <defs>
+    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#475569" />
+    </marker>
+  </defs>
+
+  <rect x="20" y="80" width="200" height="280" class="box host" />
+  <text x="120" y="110" text-anchor="middle" class="title">Host</text>
+  <text x="120" y="140" text-anchor="middle" class="label">OEM tooling</text>
+  <text x="120" y="160" text-anchor="middle" class="label">signs commands</text>
+  <text x="120" y="180" text-anchor="middle" class="label">serves OTA images</text>
+  <text x="120" y="200" text-anchor="middle" class="label">verifies attestation</text>
+  <text x="120" y="230" text-anchor="middle" class="small">can be compromised</text>
+  <text x="120" y="340" text-anchor="middle" class="small">asks: is this allowed?</text>
+
+  <rect x="300" y="80" width="200" height="280" class="box ns" />
+  <text x="400" y="110" text-anchor="middle" class="title">Non-secure world</text>
+  <text x="400" y="140" text-anchor="middle" class="label">parses UART / UDS</text>
+  <text x="400" y="160" text-anchor="middle" class="label">routes commands</text>
+  <text x="400" y="180" text-anchor="middle" class="label">downloads OTA</text>
+  <text x="400" y="200" text-anchor="middle" class="label">reports telemetry</text>
+  <text x="400" y="230" text-anchor="middle" class="small">largest attack surface</text>
+  <text x="400" y="250" text-anchor="middle" class="small">treated as untrusted</text>
+  <text x="400" y="340" text-anchor="middle" class="small">asks the secure world</text>
+
+  <rect x="580" y="80" width="220" height="280" class="box s" />
+  <text x="690" y="110" text-anchor="middle" class="title">Secure world (TF-M)</text>
+  <text x="690" y="140" text-anchor="middle" class="label">keys</text>
+  <text x="690" y="160" text-anchor="middle" class="label">authorization policy</text>
+  <text x="690" y="180" text-anchor="middle" class="label">replay counter</text>
+  <text x="690" y="200" text-anchor="middle" class="label">verification</text>
+  <text x="690" y="220" text-anchor="middle" class="label">audit counters</text>
+  <text x="690" y="250" text-anchor="middle" class="small">small, reviewed TCB</text>
+  <text x="690" y="340" text-anchor="middle" class="small">decides: ALLOW / DENY</text>
+
+  <line x1="220" y1="220" x2="300" y2="220" class="arrow" />
+  <line x1="500" y1="220" x2="580" y2="220" class="arrow" />
+  <text x="260" y="190" text-anchor="middle" class="small">UART JSON</text>
+  <text x="540" y="190" text-anchor="middle" class="small">PSA IPC</text>
+</svg>

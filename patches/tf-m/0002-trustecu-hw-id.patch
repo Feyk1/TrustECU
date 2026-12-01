@@ -1,0 +1,253 @@
+diff --git a/bl2/ext/mcuboot/CMakeLists.txt b/bl2/ext/mcuboot/CMakeLists.txt
+index 7e11901..99bb14a 100644
+--- a/bl2/ext/mcuboot/CMakeLists.txt
++++ b/bl2/ext/mcuboot/CMakeLists.txt
+@@ -246,6 +246,7 @@ if (PLATFORM_DEFAULT_IMAGE_SIGNING)
+         $<$<BOOL:${MCUBOOT_CONFIRM_IMAGE}>:--confirm>
+         $<$<BOOL:${MCUBOOT_ENC_IMAGES}>:-E${MCUBOOT_KEY_ENC}>
+         $<$<BOOL:${MCUBOOT_MEASURED_BOOT}>:--measured-boot-record>
++        --custom-tlv ${TRUSTECU_HW_ID_TAG} ${TRUSTECU_HW_ID_VALUE}
+         $<TARGET_FILE_DIR:tfm_s>/tfm_s.bin
+         ${CMAKE_CURRENT_BINARY_DIR}/tfm_s_signed.bin
+     )
+diff --git a/bl2/ext/mcuboot/include/mcuboot_config/mcuboot_config.h.in b/bl2/ext/mcuboot/include/mcuboot_config/mcuboot_config.h.in
+index e6536ef..63079d1 100644
+--- a/bl2/ext/mcuboot/include/mcuboot_config/mcuboot_config.h.in
++++ b/bl2/ext/mcuboot/include/mcuboot_config/mcuboot_config.h.in
+@@ -46,6 +46,16 @@ extern "C" {
+ /*— How many RoTPK keys per image —*/
+ #define MCUBOOT_ROTPK_MAX_KEYS_PER_IMAGE  @MCUBOOT_ROTPK_MAX_KEYS_PER_IMAGE@
+ 
++/*
++ * TrustECU hardware ID binding (B11). The value is injected at configure time
++ * from the host-side single source of truth (scripts/trustecu_hw_id.conf), so BL2 and
++ * the signing side can never drift. TRUSTECU_HW_ID_VALUE is the fixed device
++ * ID, compared byte-for-byte (TRUSTECU_HW_ID_LEN bytes) with the image TLV.
++ */
++#define TRUSTECU_HW_ID_TAG    @TRUSTECU_HW_ID_TAG@
++#define TRUSTECU_HW_ID_LEN    @TRUSTECU_HW_ID_LEN@
++#define TRUSTECU_HW_ID_VALUE  "@TRUSTECU_HW_ID_VALUE@"
++
+ #cmakedefine MCUBOOT_HW_ROLLBACK_PROT
+ #cmakedefine MCUBOOT_MEASURED_BOOT
+ #cmakedefine MCUBOOT_DATA_SHARING
+diff --git a/bl2/ext/mcuboot/mcuboot_default_config.cmake b/bl2/ext/mcuboot/mcuboot_default_config.cmake
+index 0e0fcac..02c8eb7 100644
+--- a/bl2/ext/mcuboot/mcuboot_default_config.cmake
++++ b/bl2/ext/mcuboot/mcuboot_default_config.cmake
+@@ -74,6 +74,10 @@ if(MCUBOOT_IMAGE_BINDING)
+     set(MCUBOOT_IMAGE_ACCESS_HOOKS           ON                      CACHE BOOL "Enable image access hooks for custom image loading/encryption")
+ endif()
+ 
++set(TRUSTECU_HW_ID_TAG                     0x00A4       CACHE STRING "Hardware ID custom TLV tag (protected area)")
++set(TRUSTECU_HW_ID_LEN                     8            CACHE STRING "Hardware ID value length in bytes")
++set(TRUSTECU_HW_ID_VALUE                   TRUSTECU     CACHE STRING "Hardware ID value (single source of truth, see scripts/trustecu_hw_id.conf)")
++
+ if (MCUBOOT_SIGNATURE_TYPE STREQUAL EC-P384)
+     set(MCUBOOT_ROTPK_HASH_ALG          SHA384           CACHE STRING "Algoritm to use to hash mcuboot ROTPKs")
+ else()
+diff --git a/bl2/ext/mcuboot/scripts/wrapper.py b/bl2/ext/mcuboot/scripts/wrapper.py
+index dea41a9..26823fe 100644
+--- a/bl2/ext/mcuboot/scripts/wrapper.py
++++ b/bl2/ext/mcuboot/scripts/wrapper.py
+@@ -95,6 +95,12 @@ os.environ['LANG'] = 'C.UTF-8'
+                    'tag is an integer (e.g. 0x00A4). '
+                    'value is 0x<hexbytes> (e.g. 16 bytes of FF) or a string. '
+                    'Repeat to add multiple TLVs.')
++@click.option('--custom-tlv', required=False, nargs=2, default=[], multiple=True,
++              metavar='[tag] [value]',
++              help='Protected vendor TLV to append (covered by the signature '
++                   'and the image hash). tag is an integer (e.g. 0x00A4). '
++                   'value is 0x<hexbytes> or a string. '
++                   'Repeat to add multiple TLVs.')
+ @click.option('-k', '--key', multiple=True, metavar='filename')
+ @click.command(help='''Create a signed or unsigned image\n
+                INFILE and OUTFILE are parsed as Intel HEX if the params have
+@@ -103,7 +109,7 @@ def wrap(key, align, version, header_size, pad_header, layout, pad, confirm,
+          max_sectors, overwrite_only, endian, encrypt, infile, outfile,
+          dependencies, hex_addr, erased_val, save_enctlv, public_key_format,
+          security_counter, encrypt_keylen, measured_boot_record, psa_key_ids,
+-         extra_tlv):
++         extra_tlv, custom_tlv):
+ 
+     slot_size = macro_parser.evaluate_macro(layout, sign_bin_size_re, 0, 1)
+     load_addr = macro_parser.evaluate_macro(layout, load_addr_re, 0, 1)
+@@ -167,6 +173,26 @@ def wrap(key, align, version, header_size, pad_header, layout, pad, confirm,
+     for tag, val in extra_tlvs.items():
+         print(f'wrapper.py: Extra TLV {hex(tag)}: {val}')
+ 
++    custom_tlvs = {}
++    for tlv in custom_tlv:
++        tag_str, val_str = tlv
++        tag = int(tag_str, 0)
++        if tag in custom_tlvs:
++            raise click.UsageError(f'Custom TLV {hex(tag)} already exists.')
++        if val_str.startswith('0x'):
++            hexstr = val_str[2:]
++            if len(hexstr) % 2:
++                raise click.UsageError('Custom TLV length is odd.')
++            custom_tlvs[tag] = bytes.fromhex(hexstr)
++        else:
++            custom_tlvs[tag] = val_str.encode('utf-8')
++
++    if not custom_tlvs:
++        custom_tlvs = None
++
++    for tag, val in (custom_tlvs or {}).items():
++        print(f'wrapper.py: Custom TLV {hex(tag)}: {val}')
++
+     if key:
+         keys = [imgtool.main.load_key(k) for k in key]
+     else:
+@@ -199,7 +225,7 @@ def wrap(key, align, version, header_size, pad_header, layout, pad, confirm,
+         kwargs["extra_tlvs"] = extra_tlvs
+ 
+     img.create(key_input, public_key_format, enckey, dependencies, record_sw_type,
+-                   None, encrypt_keylen=int(encrypt_keylen), **kwargs)
++                   custom_tlvs, encrypt_keylen=int(encrypt_keylen), **kwargs)
+     img.save(outfile, hex_addr)
+ 
+ def main():
+diff --git a/cmake/spe-CMakeLists.cmake b/cmake/spe-CMakeLists.cmake
+index 0ad854b..97f012c 100644
+--- a/cmake/spe-CMakeLists.cmake
++++ b/cmake/spe-CMakeLists.cmake
+@@ -229,6 +229,7 @@ if(BL2 AND PLATFORM_DEFAULT_IMAGE_SIGNING)
+             $<$<BOOL:${MCUBOOT_CONFIRM_IMAGE}>:--confirm>
+             $<$<BOOL:${MCUBOOT_ENC_IMAGES}>:-E${MCUBOOT_KEY_ENC_NS}>
+             $<$<BOOL:${MCUBOOT_MEASURED_BOOT}>:--measured-boot-record>
++            --custom-tlv ${TRUSTECU_HW_ID_TAG} ${TRUSTECU_HW_ID_VALUE}
+             $<TARGET_FILE_DIR:${NS_TARGET_NAME}>/${NS_TARGET_NAME}.bin
+             ${CMAKE_BINARY_DIR}/bin/${NS_TARGET_NAME}_signed.bin
+         )
+diff --git a/config/spe_config.cmake.in b/config/spe_config.cmake.in
+index 5c6eb9a..2184e9b 100644
+--- a/config/spe_config.cmake.in
++++ b/config/spe_config.cmake.in
+@@ -52,6 +52,12 @@ set(MCUBOOT_IMAGE_VERSION_NS               @MCUBOOT_IMAGE_VERSION_NS@)
+ set_and_check(MCUBOOT_KEY_NS               @PACKAGE_MCUBOOT_INSTALL_KEY_NS@)
+ set(PLATFORM_DEFAULT_IMAGE_SIGNING         @PLATFORM_DEFAULT_IMAGE_SIGNING@)
+ 
++# TrustECU hardware ID (B11): shared by the SPE (BL2, via mcuboot_config.h) and
++# the NSPE signing step so both images carry the same protected TLV.
++set(TRUSTECU_HW_ID_TAG                     @TRUSTECU_HW_ID_TAG@)
++set(TRUSTECU_HW_ID_LEN                     @TRUSTECU_HW_ID_LEN@)
++set(TRUSTECU_HW_ID_VALUE                   @TRUSTECU_HW_ID_VALUE@)
++
+ set(TFM_LOAD_NS_IMAGE                      @TFM_LOAD_NS_IMAGE@              CACHE BOOL   "Whether to load an NS image")
+ 
+ # The common options describing a platform configuration
+diff --git a/lib/ext/mcuboot/0002-trustecu-hw-id.patch b/lib/ext/mcuboot/0002-trustecu-hw-id.patch
+new file mode 100644
+index 0000000..15f6932
+--- /dev/null
++++ b/lib/ext/mcuboot/0002-trustecu-hw-id.patch
+@@ -0,0 +1,108 @@
++From 6ac3aff918aa52b475959b59c285e1110328bca1 Mon Sep 17 00:00:00 2001
++From: TrustECU B11 <b11@trustecu.local>
++Date: Sun, 29 Nov 2026 19:31:13 -0600
++Subject: [PATCH] bootutil: enforce a hardware ID TLV during image validation
++
++Reject an image that does not carry exactly one hardware ID custom TLV
++(TRUSTECU_HW_ID_TAG) with the device's fixed length and value. The check
++runs inside bootutil_img_validate, so a wrong or malformed candidate is
++rejected before the swap and the previous image stays intact. Values come
++from mcuboot_config.h (single source of truth on the host side).
++---
++ boot/bootutil/src/image_validate.c | 59 +++++++++++++++++++++++++++++-
++ 1 file changed, 58 insertions(+), 1 deletion(-)
++
++diff --git a/boot/bootutil/src/image_validate.c b/boot/bootutil/src/image_validate.c
++index c6652b7..fbf0182 100644
++--- a/boot/bootutil/src/image_validate.c
+++++ b/boot/bootutil/src/image_validate.c
++@@ -211,7 +211,8 @@ bootutil_img_validate(struct boot_loader_state *state,
++ #if (defined(EXPECTED_KEY_TLV) && defined(MCUBOOT_HW_KEY)) || \
++     (defined(EXPECTED_SIG_TLV) && defined(MCUBOOT_BUILTIN_KEY)) || \
++     defined(MCUBOOT_HW_ROLLBACK_PROT) || \
++-    defined(MCUBOOT_UUID_VID) || defined(MCUBOOT_UUID_CID)
+++    defined(MCUBOOT_UUID_VID) || defined(MCUBOOT_UUID_CID) || \
+++    defined(TRUSTECU_HW_ID_TAG)
++     int image_index = (state == NULL ? 0 : BOOT_CURR_IMG(state));
++ #endif
++     uint32_t off;
++@@ -249,6 +250,10 @@ bootutil_img_validate(struct boot_loader_state *state,
++     struct image_uuid img_uuid_cid = {0x00};
++     FIH_DECLARE(uuid_cid_valid, FIH_FAILURE);
++ #endif
+++#ifdef TRUSTECU_HW_ID_TAG
+++    uint32_t hw_id_count = 0;
+++    FIH_DECLARE(hw_id_valid, FIH_FAILURE);
+++#endif
++
++     BOOT_LOG_DBG("bootutil_img_validate: flash area %p", fap);
++
++@@ -544,6 +549,49 @@ bootutil_img_validate(struct boot_loader_state *state,
++             break;
++         }
++ #endif
+++#ifdef TRUSTECU_HW_ID_TAG
+++        case TRUSTECU_HW_ID_TAG:
+++        {
+++            uint8_t hw_id_buf[TRUSTECU_HW_ID_LEN];
+++
+++            /*
+++             * Hardware binding (TrustECU B11): the image must carry exactly one
+++             * hardware ID TLV with the device's fixed length and value. A
+++             * missing, duplicated, truncated, oversized or mismatched TLV
+++             * rejects the image before the swap, so the previous image stays
+++             * intact.
+++             */
+++            if (len != TRUSTECU_HW_ID_LEN) {
+++                BOOT_LOG_ERR("Hardware ID TLV length %u != expected %u for image %d",
+++                             (unsigned int)len,
+++                             (unsigned int)TRUSTECU_HW_ID_LEN, image_index);
+++                rc = -1;
+++                goto out;
+++            }
+++
+++            hw_id_count++;
+++            if (hw_id_count > 1) {
+++                BOOT_LOG_ERR("Duplicate hardware ID TLV for image %d",
+++                             image_index);
+++                rc = -1;
+++                goto out;
+++            }
+++
+++            rc = LOAD_IMAGE_DATA(hdr, fap, off, hw_id_buf, len);
+++            if (rc) {
+++                goto out;
+++            }
+++
+++            FIH_CALL(boot_fih_memequal, hw_id_valid, hw_id_buf,
+++                     TRUSTECU_HW_ID_VALUE, TRUSTECU_HW_ID_LEN);
+++            if (FIH_NOT_EQ(hw_id_valid, FIH_SUCCESS)) {
+++                BOOT_LOG_ERR("Hardware ID mismatch for image %d", image_index);
+++                rc = -1;
+++                goto out;
+++            }
+++            break;
+++        }
+++#endif /* TRUSTECU_HW_ID_TAG */
++         }
++     }
++
++@@ -578,6 +626,15 @@ bootutil_img_validate(struct boot_loader_state *state,
++         goto out;
++     }
++ #endif
+++#ifdef TRUSTECU_HW_ID_TAG
+++    /* Exactly one hardware ID TLV is required. */
+++    if (hw_id_count != 1) {
+++        BOOT_LOG_ERR("Hardware ID TLV missing or duplicated for image %d",
+++                     image_index);
+++        rc = -1;
+++        goto out;
+++    }
+++#endif
++
++ out:
++     if (rc) {
++-- 
++2.43.0
++

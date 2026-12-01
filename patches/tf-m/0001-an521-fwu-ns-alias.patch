@@ -1,0 +1,234 @@
+diff --git a/bl2/src/default_flash_map.c b/bl2/src/default_flash_map.c
+index 341491c..c0ada7d 100644
+--- a/bl2/src/default_flash_map.c
++++ b/bl2/src/default_flash_map.c
+@@ -43,6 +43,22 @@
+ #endif
+ #endif  /* defined(MCUBOOT_SWAP_USING_SCRATCH) */
+ 
++#ifdef FWU_MCUBOOT_BOOTLOADER_LIB
++/*
++ * FWU-only: the NS primary slot and the whole secondary partition live in
++ * SRAM blocks the MPC marks Non-Secure. Their Secure alias is hardwired Secure
++ * by the IDAU, so the secure FWU must reach them through the Non-Secure alias.
++ * BL2 is left on the Secure alias because it runs before the MPC is configured.
++ * See docs/plans/b05-fwu-ns-blocker.md.
++ */
++#undef  FLASH_DEV_NAME_1
++#define FLASH_DEV_NAME_1 Driver_FLASH0_NS   /* NS image primary slot */
++#undef  FLASH_DEV_NAME_2
++#define FLASH_DEV_NAME_2 Driver_FLASH0_NS   /* S image secondary slot (MPC: NS) */
++#undef  FLASH_DEV_NAME_3
++#define FLASH_DEV_NAME_3 Driver_FLASH0_NS   /* NS image secondary slot */
++#endif /* FWU_MCUBOOT_BOOTLOADER_LIB */
++
+ /* Flash device names must be specified by target */
+ extern ARM_DRIVER_FLASH FLASH_DEV_NAME_0;
+ extern ARM_DRIVER_FLASH FLASH_DEV_NAME_1;
+diff --git a/platform/ext/target/arm/mps2/an521/cmsis_drivers/Driver_Flash.c b/platform/ext/target/arm/mps2/an521/cmsis_drivers/Driver_Flash.c
+index ed479cb..78af426 100644
+--- a/platform/ext/target/arm/mps2/an521/cmsis_drivers/Driver_Flash.c
++++ b/platform/ext/target/arm/mps2/an521/cmsis_drivers/Driver_Flash.c
+@@ -146,6 +146,23 @@ static struct arm_flash_dev_t ARM_FLASH0_DEV = {
+ 
+ struct arm_flash_dev_t *FLASH0_DEV = &ARM_FLASH0_DEV;
+ 
++#if (__DOMAIN_NS != 1)
++/*
++ * Second view of the same code SRAM through the Non-Secure alias. The secure
++ * FWU must reach the Non-Secure slots (NS primary and the whole secondary
++ * partition) through this alias: the IDAU hardwires 0x10000000+ as Secure and
++ * the MPC marks those blocks Non-Secure, so a Secure-alias access raises a bus
++ * error. BL2 keeps the Secure alias (the MPC is not configured yet when it
++ * runs). See docs/plans/b05-fwu-ns-blocker.md.
++ */
++static struct arm_flash_dev_t ARM_FLASH0_NS_DEV = {
++    .memory_base = FLASH0_BASE_NS,
++    .data        = &(ARM_FLASH0_DEV_DATA)};
++
++struct arm_flash_dev_t *FLASH0_NS_DEV = &ARM_FLASH0_NS_DEV;
++#endif /* __DOMAIN_NS != 1 */
++
++
+ /*
+  * Functions
+  */
+@@ -193,9 +210,10 @@ static int32_t ARM_Flash_PowerControl(ARM_POWER_STATE state)
+     }
+ }
+ 
+-static int32_t ARM_Flash_ReadData(uint32_t addr, void *data, uint32_t cnt)
++static int32_t flash_read(struct arm_flash_dev_t *dev, uint32_t addr,
++                          void *data, uint32_t cnt)
+ {
+-    uint32_t start_addr = FLASH0_DEV->memory_base + addr;
++    uint32_t start_addr = dev->memory_base + addr;
+     int32_t rc = 0;
+ 
+     /* CMSIS ARM_FLASH_ReadData API requires the `addr` data type size aligned.
+@@ -209,7 +227,7 @@ static int32_t ARM_Flash_ReadData(uint32_t addr, void *data, uint32_t cnt)
+     cnt *= data_width_byte[DriverCapabilities.data_width];
+ 
+     /* Check flash memory boundaries */
+-    rc = is_range_valid(FLASH0_DEV, addr + cnt);
++    rc = is_range_valid(dev, addr + cnt);
+     if (rc != 0) {
+         return ARM_DRIVER_ERROR_PARAMETER;
+     }
+@@ -223,19 +241,32 @@ static int32_t ARM_Flash_ReadData(uint32_t addr, void *data, uint32_t cnt)
+     return cnt;
+ }
+ 
+-static int32_t ARM_Flash_ProgramData(uint32_t addr, const void *data,
+-                                     uint32_t cnt)
++static int32_t ARM_Flash_ReadData(uint32_t addr, void *data, uint32_t cnt)
++{
++    return flash_read(FLASH0_DEV, addr, data, cnt);
++}
++
++#if (__DOMAIN_NS != 1)
++static int32_t ARM_Flash_ReadData_NS(uint32_t addr, void *data, uint32_t cnt)
+ {
+-    uint32_t start_addr = FLASH0_DEV->memory_base + addr;
++    return flash_read(FLASH0_NS_DEV, addr, data, cnt);
++}
++#endif /* __DOMAIN_NS != 1 */
++
++
++static int32_t flash_program(struct arm_flash_dev_t *dev, uint32_t addr,
++                             const void *data, uint32_t cnt)
++{
++    uint32_t start_addr = dev->memory_base + addr;
+     int32_t rc = 0;
+ 
+     /* Conversion between data items and bytes */
+     cnt *= data_width_byte[DriverCapabilities.data_width];
+ 
+     /* Check flash memory boundaries and alignment with minimal write size */
+-    rc  = is_range_valid(FLASH0_DEV, addr + cnt);
+-    rc |= is_write_aligned(FLASH0_DEV, addr);
+-    rc |= is_write_aligned(FLASH0_DEV, cnt);
++    rc  = is_range_valid(dev, addr + cnt);
++    rc |= is_write_aligned(dev, addr);
++    rc |= is_write_aligned(dev, cnt);
+     if (rc != 0) {
+         return ARM_DRIVER_ERROR_PARAMETER;
+     }
+@@ -252,45 +283,84 @@ static int32_t ARM_Flash_ProgramData(uint32_t addr, const void *data,
+     return cnt;
+ }
+ 
+-static int32_t ARM_Flash_EraseSector(uint32_t addr)
++static int32_t ARM_Flash_ProgramData(uint32_t addr, const void *data,
++                                     uint32_t cnt)
++{
++    return flash_program(FLASH0_DEV, addr, data, cnt);
++}
++
++#if (__DOMAIN_NS != 1)
++static int32_t ARM_Flash_ProgramData_NS(uint32_t addr, const void *data,
++                                        uint32_t cnt)
++{
++    return flash_program(FLASH0_NS_DEV, addr, data, cnt);
++}
++#endif /* __DOMAIN_NS != 1 */
++
++
++static int32_t flash_erase_sector(struct arm_flash_dev_t *dev, uint32_t addr)
+ {
+-    uint32_t start_addr = FLASH0_DEV->memory_base + addr;
++    uint32_t start_addr = dev->memory_base + addr;
+     uint32_t rc = 0;
+ 
+-    rc  = is_range_valid(FLASH0_DEV, addr);
+-    rc |= is_sector_aligned(FLASH0_DEV, addr);
++    rc  = is_range_valid(dev, addr);
++    rc |= is_sector_aligned(dev, addr);
+     if (rc != 0) {
+         return ARM_DRIVER_ERROR_PARAMETER;
+     }
+ 
+     /* Flash interface just emulated over SRAM, use memset */
+     memset((void *)start_addr,
+-           FLASH0_DEV->data->erased_value,
+-           FLASH0_DEV->data->sector_size);
++           dev->data->erased_value,
++           dev->data->sector_size);
+     return ARM_DRIVER_OK;
+ }
+ 
+-static int32_t ARM_Flash_EraseChip(void)
++static int32_t ARM_Flash_EraseSector(uint32_t addr)
++{
++    return flash_erase_sector(FLASH0_DEV, addr);
++}
++
++#if (__DOMAIN_NS != 1)
++static int32_t ARM_Flash_EraseSector_NS(uint32_t addr)
++{
++    return flash_erase_sector(FLASH0_NS_DEV, addr);
++}
++#endif /* __DOMAIN_NS != 1 */
++
++static int32_t flash_erase_chip(struct arm_flash_dev_t *dev)
+ {
+     uint32_t i;
+-    uint32_t addr = FLASH0_DEV->memory_base;
++    uint32_t addr = dev->memory_base;
+     int32_t rc = ARM_DRIVER_ERROR_UNSUPPORTED;
+ 
+     /* Check driver capability erase_chip bit */
+     if (DriverCapabilities.erase_chip == 1) {
+-        for (i = 0; i < FLASH0_DEV->data->sector_count; i++) {
++        for (i = 0; i < dev->data->sector_count; i++) {
+             /* Flash interface just emulated over SRAM, use memset */
+             memset((void *)addr,
+-                   FLASH0_DEV->data->erased_value,
+-                   FLASH0_DEV->data->sector_size);
++                   dev->data->erased_value,
++                   dev->data->sector_size);
+ 
+-            addr += FLASH0_DEV->data->sector_size;
++            addr += dev->data->sector_size;
+             rc = ARM_DRIVER_OK;
+         }
+     }
+     return rc;
+ }
+ 
++static int32_t ARM_Flash_EraseChip(void)
++{
++    return flash_erase_chip(FLASH0_DEV);
++}
++
++#if (__DOMAIN_NS != 1)
++static int32_t ARM_Flash_EraseChip_NS(void)
++{
++    return flash_erase_chip(FLASH0_NS_DEV);
++}
++#endif /* __DOMAIN_NS != 1 */
++
+ static ARM_FLASH_STATUS ARM_Flash_GetStatus(void)
+ {
+     return FlashStatus;
+@@ -314,4 +384,20 @@ ARM_DRIVER_FLASH Driver_FLASH0 = {
+     ARM_Flash_GetStatus,
+     ARM_Flash_GetInfo
+ };
++
++#if (__DOMAIN_NS != 1)
++ARM_DRIVER_FLASH Driver_FLASH0_NS = {
++    ARM_Flash_GetVersion,
++    ARM_Flash_GetCapabilities,
++    ARM_Flash_Initialize,
++    ARM_Flash_Uninitialize,
++    ARM_Flash_PowerControl,
++    ARM_Flash_ReadData_NS,
++    ARM_Flash_ProgramData_NS,
++    ARM_Flash_EraseSector_NS,
++    ARM_Flash_EraseChip_NS,
++    ARM_Flash_GetStatus,
++    ARM_Flash_GetInfo
++};
++#endif /* __DOMAIN_NS != 1 */
+ #endif /* RTE_FLASH0 */

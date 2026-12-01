@@ -1,0 +1,48 @@
+* text=auto eol=lf
+
+# Source files get syntax-aware diffs
+*.c     text diff=cpp
+*.h     text diff=cpp
+*.cpp   text diff=cpp
+*.hpp   text diff=cpp
+*.py    text diff=python
+*.go    text diff=go
+*.rs    text diff=rust
+*.js    text diff=javascript
+*.ts    text diff=typescript
+*.md    text diff=markdown
+*.yml   text
+*.yaml  text
+*.json  text
+*.toml  text
+
+# Binary artifacts
+*.bin   binary
+*.ota   binary
+*.elf   binary
+*.o     binary
+*.a     binary
+*.so    binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.webp  binary
+*.pdf   binary
+
+# Images that are text
+*.svg   text
+*.mmd   text
+
+# Internal material: mark for export tools (see docs/README.md)
+/docs/README.md               export-ignore
+/docs/00-project-brief.md     export-ignore
+/docs/02-plan.md              export-ignore
+/docs/03-progress-log.md      export-ignore
+/docs/06-agent-workflow.md    export-ignore
+/docs/10-parallel-execution.md export-ignore
+/docs/13-technical-review.md  export-ignore
+/docs/templates/**            export-ignore
+/AGENTS.md                    export-ignore
+/.opencode/**                 export-ignore
+/scripts/**                   export-ignore

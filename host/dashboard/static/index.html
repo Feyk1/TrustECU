@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrustECU — Trusted Vehicle Gateway</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">TE</span>
+    <div class="brand-text">
+      <h1>TrustECU</h1>
+      <span class="brand-sub">Trusted Vehicle Gateway · QEMU AN521</span>
+    </div>
+  </div>
+  <div class="status-cluster">
+    <span id="conn" class="badge badge--ok">connecting…</span>
+    <span id="attest-badge" class="badge badge--warn">attestation closed</span>
+    <span class="muted">localhost only · keys never leave the device</span>
+  </div>
+</header>
+
+<main class="layout">
+  <aside class="col col--state">
+    <section class="card">
+      <header class="card__head">
+        <h2>Device state</h2>
+      </header>
+      <div id="stats" class="kv"></div>
+    </section>
+    <section class="card">
+      <header class="card__head">
+        <h2>Attestation</h2>
+      </header>
+      <div id="attest" class="kv"></div>
+    </section>
+  </aside>
+
+  <section class="col col--commands">
+    <section class="card">
+      <header class="card__head">
+        <h2>Command authorization</h2>
+      </header>
+      <div class="btn-group">
+        <button data-cmd="auth" class="btn btn--primary">auth 0x29</button>
+        <button data-cmd="challenge" class="btn">challenge 0x05/0x06</button>
+        <button data-cmd="calibrate" class="btn">calibrate 0x31</button>
+        <button data-cmd="reset" class="btn btn--danger">reset 0x11</button>
+      </div>
+      <pre id="cmd-out" class="out"></pre>
+    </section>
+    <section class="card">
+      <header class="card__head">
+        <h2>OTA update</h2>
+      </header>
+      <div id="ota" class="kv"></div>
+      <div class="btn-group">
+        <button data-ota="update" class="btn btn--primary">update NS</button>
+        <button data-ota="rollback" class="btn">rollback NS</button>
+      </div>
+      <pre id="ota-out" class="out"></pre>
+    </section>
+  </section>
+
+  <aside class="col col--attacks">
+    <section class="card">
+      <header class="card__head">
+        <h2>Attack console</h2>
+      </header>
+      <div class="btn-group btn-group--wrap">
+        <button data-attack="replay" class="btn btn--warn">replay</button>
+        <button data-attack="forge" class="btn btn--warn">forge signature</button>
+        <button data-attack="challenge_reuse" class="btn btn--warn">reuse challenge</button>
+        <button data-attack="wrong_iak" class="btn btn--warn">wrong IAK</button>
+        <button data-attack="wrong_nonce" class="btn btn--warn">wrong nonce</button>
+        <button data-attack="wrong_measurement" class="btn btn--warn">wrong measurement</button>
+        <button data-attack="gate_bypass" class="btn btn--warn">bypass gate</button>
+        <button data-attack="audit_clear" class="btn btn--warn">clear audit (NS)</button>
+      </div>
+      <pre id="attack-out" class="out"></pre>
+      <details class="report">
+        <summary>Batch report (run <code>make attack</code>)</summary>
+        <pre id="attack-report" class="out"></pre>
+      </details>
+    </section>
+  </aside>
+</main>
+
+<section class="log-panel">
+  <header class="card__head">
+    <h2>Event log <span class="muted">(live)</span></h2>
+  </header>
+  <pre id="log" class="log"></pre>
+</section>
+
+<footer class="footer">
+  <span>TrustECU · TrustZone-M / TF-M on QEMU AN521 · Apache-2.0</span>
+</footer>
+
+<script src="/app.js"></script>
+</body>
+</html>

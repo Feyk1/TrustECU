@@ -1,0 +1,449 @@
+diff --git a/bl2/ext/mcuboot/CMakeLists.txt b/bl2/ext/mcuboot/CMakeLists.txt
+index 99bb14a..e825629 100644
+--- a/bl2/ext/mcuboot/CMakeLists.txt
++++ b/bl2/ext/mcuboot/CMakeLists.txt
+@@ -244,7 +244,6 @@ if (PLATFORM_DEFAULT_IMAGE_SIGNING)
+         -d \"\(1,${MCUBOOT_NS_IMAGE_MIN_VER}\)\"
+         $<$<STREQUAL:${MCUBOOT_UPGRADE_STRATEGY},OVERWRITE_ONLY>:--overwrite-only>
+         $<$<BOOL:${MCUBOOT_CONFIRM_IMAGE}>:--confirm>
+-        $<$<BOOL:${MCUBOOT_ENC_IMAGES}>:-E${MCUBOOT_KEY_ENC}>
+         $<$<BOOL:${MCUBOOT_MEASURED_BOOT}>:--measured-boot-record>
+         --custom-tlv ${TRUSTECU_HW_ID_TAG} ${TRUSTECU_HW_ID_VALUE}
+         $<TARGET_FILE_DIR:tfm_s>/tfm_s.bin
+diff --git a/bl2/ext/mcuboot/include/mcuboot_config/mcuboot_config.h.in b/bl2/ext/mcuboot/include/mcuboot_config/mcuboot_config.h.in
+index 63079d1..23fb8ec 100644
+--- a/bl2/ext/mcuboot/include/mcuboot_config/mcuboot_config.h.in
++++ b/bl2/ext/mcuboot/include/mcuboot_config/mcuboot_config.h.in
+@@ -82,6 +82,8 @@ extern "C" {
+ #cmakedefine MCUBOOT_ENCRYPT_RSA
+ #cmakedefine MCUBOOT_ENCRYPT_KW
+ 
++#cmakedefine MCUBOOT_USE_PSA_CRYPTO
++
+ #ifdef MCUBOOT_ENC_IMAGES
+ #define MCUBOOT_AES_@MCUBOOT_ENC_KEY_LEN@
+ #endif /* MCUBOOT_ENC_IMAGES */
+diff --git a/bl2/ext/mcuboot/scripts/wrapper.py b/bl2/ext/mcuboot/scripts/wrapper.py
+index 26823fe..a628fb9 100644
+--- a/bl2/ext/mcuboot/scripts/wrapper.py
++++ b/bl2/ext/mcuboot/scripts/wrapper.py
+@@ -48,6 +48,9 @@ os.environ['LANG'] = 'C.UTF-8'
+               help='When upgrading, save encrypted key TLVs instead of plain '
+                    'keys. Enable when BOOT_SWAP_SAVE_ENCTLV config option '
+                    'was set.')
++@click.option('--clear', default=False, is_flag=True,
++              help='Keep the payload unencrypted but set the ENCRYPTED flag and '
++                   'key TLV (factory image model)')
+ @click.option('-E', '--encrypt', metavar='filename',
+               help='Encrypt image using the provided public key')
+ @click.option('-e', '--endian', type=click.Choice(['little', 'big']),
+@@ -109,7 +112,7 @@ def wrap(key, align, version, header_size, pad_header, layout, pad, confirm,
+          max_sectors, overwrite_only, endian, encrypt, infile, outfile,
+          dependencies, hex_addr, erased_val, save_enctlv, public_key_format,
+          security_counter, encrypt_keylen, measured_boot_record, psa_key_ids,
+-         extra_tlv, custom_tlv):
++         extra_tlv, custom_tlv, clear=False):
+ 
+     slot_size = macro_parser.evaluate_macro(layout, sign_bin_size_re, 0, 1)
+     load_addr = macro_parser.evaluate_macro(layout, load_addr_re, 0, 1)
+@@ -225,7 +228,8 @@ def wrap(key, align, version, header_size, pad_header, layout, pad, confirm,
+         kwargs["extra_tlvs"] = extra_tlvs
+ 
+     img.create(key_input, public_key_format, enckey, dependencies, record_sw_type,
+-                   custom_tlvs, encrypt_keylen=int(encrypt_keylen), **kwargs)
++                   custom_tlvs, encrypt_keylen=int(encrypt_keylen),
++                   clear=clear, **kwargs)
+     img.save(outfile, hex_addr)
+ 
+ def main():
+diff --git a/cmake/spe-CMakeLists.cmake b/cmake/spe-CMakeLists.cmake
+index 97f012c..0ddc466 100644
+--- a/cmake/spe-CMakeLists.cmake
++++ b/cmake/spe-CMakeLists.cmake
+@@ -228,6 +228,7 @@ if(BL2 AND PLATFORM_DEFAULT_IMAGE_SIGNING)
+             $<$<STREQUAL:${MCUBOOT_UPGRADE_STRATEGY},OVERWRITE_ONLY>:--overwrite-only>
+             $<$<BOOL:${MCUBOOT_CONFIRM_IMAGE}>:--confirm>
+             $<$<BOOL:${MCUBOOT_ENC_IMAGES}>:-E${MCUBOOT_KEY_ENC_NS}>
++            $<$<BOOL:${MCUBOOT_ENC_IMAGES}>:--clear>
+             $<$<BOOL:${MCUBOOT_MEASURED_BOOT}>:--measured-boot-record>
+             --custom-tlv ${TRUSTECU_HW_ID_TAG} ${TRUSTECU_HW_ID_VALUE}
+             $<TARGET_FILE_DIR:${NS_TARGET_NAME}>/${NS_TARGET_NAME}.bin
+@@ -315,7 +316,6 @@ if(BL2 AND PLATFORM_DEFAULT_IMAGE_SIGNING)
+             -L           ${MCUBOOT_ENC_KEY_LEN}
+             $<$<STREQUAL:${MCUBOOT_UPGRADE_STRATEGY},OVERWRITE_ONLY>:--overwrite-only>
+             $<$<BOOL:${MCUBOOT_CONFIRM_IMAGE}>:--confirm>
+-            $<$<BOOL:${MCUBOOT_ENC_IMAGES}>:-E${MCUBOOT_KEY_ENC}>
+             $<$<BOOL:${MCUBOOT_MEASURED_BOOT}>:--measured-boot-record>
+             ${CMAKE_BINARY_DIR}/bin/tfm_s_ns.bin
+             ${CMAKE_BINARY_DIR}/tfm_s_ns_signed.bin
+diff --git a/lib/ext/mcuboot/0003-trustecu-aeskw.patch b/lib/ext/mcuboot/0003-trustecu-aeskw.patch
+new file mode 100644
+index 0000000..5e88f98
+--- /dev/null
++++ b/lib/ext/mcuboot/0003-trustecu-aeskw.patch
+@@ -0,0 +1,365 @@
++From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
++From: TrustECU <trustecu@local>
++Date: Sun, 29 Nov 2026 21:00:00 -0600
++Subject: [PATCH] imgtool: add AES-KW (RFC 3394) producer for encrypted images
++
++diff --git a/boot/bootutil/CMakeLists.txt b/boot/bootutil/CMakeLists.txt
++index 9f73d06..0315a48 100644
++--- a/boot/bootutil/CMakeLists.txt
+++++ b/boot/bootutil/CMakeLists.txt
++@@ -26,6 +26,7 @@ target_sources(bootutil
++         src/bootutil_public.c
++         src/caps.c
++         src/encrypted.c
+++        $<$<BOOL:${MCUBOOT_USE_PSA_CRYPTO}>:src/encrypted_psa.c>
++         src/fault_injection_hardening.c
++         src/fault_injection_hardening_delay_rng_mbedtls.c
++         src/image_ecdsa.c
++diff --git a/boot/bootutil/include/bootutil/crypto/aes_kw.h b/boot/bootutil/include/bootutil/crypto/aes_kw.h
++index 34045c2..bba90d9 100644
++--- a/boot/bootutil/include/bootutil/crypto/aes_kw.h
+++++ b/boot/bootutil/include/bootutil/crypto/aes_kw.h
++@@ -1,10 +1,10 @@
++ /*
++- * This module provides a thin abstraction over some of the crypto
++- * primitives to make it easier to swap out the used crypto library.
+++ * This module provides a thin abstraction over the AES-KW primitive.
++  *
++- * At this point, there are two choices: MCUBOOT_USE_MBED_TLS, or
++- * MCUBOOT_USE_TINYCRYPT.  It is a compile error there is not exactly
++- * one of these defined.
+++ * TF-M builds BL2 against TF-PSA-Crypto, which does not ship the full
+++ * mbedtls AES backend. It does, however, ship a PSA-based NIST KW
+++ * implementation (mbedtls_nist_kw_*). This header wraps that API so MCUboot's
+++ * encrypted-image path (bootutil/src/encrypted.c) can unwrap the per-image key.
++  */
++
++ #ifndef __BOOTUTIL_CRYPTO_AES_KW_H_
++@@ -12,23 +12,8 @@
++
++ #include "mcuboot_config/mcuboot_config.h"
++
++-#if (defined(MCUBOOT_USE_MBED_TLS) + \
++-     defined(MCUBOOT_USE_TINYCRYPT)) != 1
++-    #error "One crypto backend must be defined: either MBED_TLS or TINYCRYPT"
++-#endif
++-
++-#if defined(MCUBOOT_USE_MBED_TLS)
++-    #include <mbedtls/aes.h>
++-    #include <mbedtls/nist_kw.h>
++-#endif /* MCUBOOT_USE_MBED_TLS */
++-
++-#if defined(MCUBOOT_USE_TINYCRYPT)
++-    #if defined(MCUBOOT_AES_256)
++-        #error "Cannot use AES-256 for encryption with Tinycrypt library."
++-    #endif
++-    #include <tinycrypt/aes.h>
++-    #include <tinycrypt/constants.h>
++-#endif /* MCUBOOT_USE_TINYCRYPT */
+++#include <mbedtls/nist_kw.h>
+++#include <psa/crypto.h>
++
++ #include <stdint.h>
++
++@@ -36,104 +21,61 @@
++ extern "C" {
++ #endif
++
++-#if defined(MCUBOOT_USE_MBED_TLS)
++-typedef mbedtls_nist_kw_context bootutil_aes_kw_context;
++-static inline void bootutil_aes_kw_init(bootutil_aes_kw_context *ctx)
++-{
++-    (void)mbedtls_nist_kw_init(ctx);
++-}
++-
++-static inline void bootutil_aes_kw_drop(bootutil_aes_kw_context *ctx)
++-{
++-    mbedtls_nist_kw_free(ctx);
++-}
++-
++-static inline int bootutil_aes_kw_set_unwrap_key(bootutil_aes_kw_context *ctx, const uint8_t *k, uint32_t klen)
++-{
++-    return mbedtls_nist_kw_setkey(ctx, MBEDTLS_CIPHER_ID_AES, k, klen * 8, 0);
++-}
++-
++-static inline int bootutil_aes_kw_unwrap(bootutil_aes_kw_context *ctx, const uint8_t *wrapped_key, uint32_t wrapped_key_len, uint8_t *key, uint32_t key_len)
++-{
++-    size_t olen;
++-    return mbedtls_nist_kw_unwrap(ctx, MBEDTLS_KW_MODE_KW, wrapped_key, wrapped_key_len, key, &olen, key_len);
++-}
++-#endif /* MCUBOOT_USE_MBED_TLS */
+++typedef struct {
+++    mbedtls_svc_key_id_t key_id;
+++} bootutil_aes_kw_context;
++
++-#if defined(MCUBOOT_USE_TINYCRYPT)
++-typedef struct tc_aes_key_sched_struct bootutil_aes_kw_context;
++ static inline void bootutil_aes_kw_init(bootutil_aes_kw_context *ctx)
++ {
++-    (void)ctx;
+++    ctx->key_id = 0;
++ }
++
++ static inline void bootutil_aes_kw_drop(bootutil_aes_kw_context *ctx)
++ {
++-    (void)ctx;
+++    if (ctx->key_id != 0) {
+++        (void)psa_destroy_key(ctx->key_id);
+++        ctx->key_id = 0;
+++    }
++ }
++
++-static inline int bootutil_aes_kw_set_unwrap_key(bootutil_aes_kw_context *ctx, const uint8_t *k, uint32_t klen)
+++static inline int bootutil_aes_kw_set_unwrap_key(bootutil_aes_kw_context *ctx,
+++                                                const uint8_t *k, uint32_t klen)
++ {
++-    int rc;
+++    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+++    psa_status_t st;
++
++-    if (klen != 16) {
++-        return -1;
++-    }
+++    psa_set_key_type(&attr, PSA_KEY_TYPE_AES);
+++    psa_set_key_bits(&attr, (size_t)klen * 8);
+++    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_DECRYPT);
+++    psa_set_key_algorithm(&attr, PSA_ALG_ECB_NO_PADDING);
++
++-    rc = tc_aes128_set_decrypt_key(ctx, k);
++-    if (rc != TC_CRYPTO_SUCCESS) {
+++    st = psa_import_key(&attr, k, klen, &ctx->key_id);
+++    if (st != PSA_SUCCESS) {
+++        ctx->key_id = 0;
++         return -1;
++     }
++     return 0;
++ }
++
++-/*
++- * Implements AES key unwrapping following RFC-3394 section 2.2.2, using
++- * tinycrypt for AES-128 decryption.
++- */
++-static int bootutil_aes_kw_unwrap(bootutil_aes_kw_context *ctx, const uint8_t *wrapped_key, uint32_t wrapped_key_len, uint8_t *key, uint32_t key_len)
+++static inline int bootutil_aes_kw_unwrap(bootutil_aes_kw_context *ctx,
+++                                        const uint8_t *wrapped_key,
+++                                        uint32_t wrapped_key_len,
+++                                        uint8_t *key, uint32_t key_len)
++ {
++-    uint8_t A[8];
++-    uint8_t B[16];
++-    int8_t i, j, k;
+++    size_t olen = 0;
+++    psa_status_t st;
++
++-    if (wrapped_key_len != 24 || key_len != 16) {
+++    st = mbedtls_nist_kw_unwrap(ctx->key_id, MBEDTLS_KW_MODE_KW,
+++                                wrapped_key, wrapped_key_len,
+++                                key, key_len, &olen);
+++    if (st != PSA_SUCCESS) {
++         return -1;
++     }
++-
++-    for (k = 0; k < 8; k++) {
++-        A[k]       = wrapped_key[k];
++-        key[k]     = wrapped_key[8 + k];
++-        key[8 + k] = wrapped_key[16 + k];
++-    }
++-
++-    for (j = 5; j >= 0; j--) {
++-        for (i = 2; i > 0; i--) {
++-            for (k = 0; k < 8; k++) {
++-                B[k] = A[k];
++-                B[8 + k] = key[((i-1) * 8) + k];
++-            }
++-            B[7] ^= 2 * j + i;
++-            if (tc_aes_decrypt((uint8_t *)&B, (uint8_t *)&B, ctx) != TC_CRYPTO_SUCCESS) {
++-                return -1;
++-            }
++-            for (k = 0; k < 8; k++) {
++-                A[k] = B[k];
++-                key[((i-1) * 8) + k] = B[8 + k];
++-            }
++-        }
++-    }
++-
++-    for (i = 0, k = 0; i < 8; i++) {
++-        k |= A[i] ^ 0xa6;
++-    }
++-    if (k) {
+++    if (olen != key_len) {
++         return -1;
++     }
++-
++     return 0;
++ }
++-#endif /* MCUBOOT_USE_TINYCRYPT */
++
++ #ifdef __cplusplus
++ }
++diff --git a/boot/bootutil/src/encrypted.c b/boot/bootutil/src/encrypted.c
++index 9f86bb4..0a7bdd6 100644
++--- a/boot/bootutil/src/encrypted.c
+++++ b/boot/bootutil/src/encrypted.c
++@@ -42,7 +42,9 @@
++ #include "bootutil/image.h"
++ #include "bootutil/enc_key.h"
++ #include "bootutil/sign_key.h"
+++#if defined(MCUBOOT_ENCRYPT_RSA) || defined(MCUBOOT_ENCRYPT_EC256) || defined(MCUBOOT_ENCRYPT_X25519)
++ #include "bootutil/crypto/common.h"
+++#endif
++ #include "bootutil/bootutil_log.h"
++
++ BOOT_LOG_MODULE_DECLARE(mcuboot);
++diff --git a/boot/bootutil/src/encrypted_psa.c b/boot/bootutil/src/encrypted_psa.c
++index d6b470b..e318422 100644
++--- a/boot/bootutil/src/encrypted_psa.c
+++++ b/boot/bootutil/src/encrypted_psa.c
++@@ -14,13 +14,15 @@
++ #define MBEDTLS_ASN1_PARSE_C
++
++ #include "bootutil/crypto/sha.h"
+++#if defined(MCUBOOT_ENCRYPT_RSA) || defined(MCUBOOT_ENCRYPT_EC256) || defined(MCUBOOT_ENCRYPT_X25519)
++ #include "mbedtls/oid.h"
++ #include "mbedtls/asn1.h"
+++#include "bootutil/crypto/common.h"
+++#endif
++
++ #include "bootutil/image.h"
++ #include "bootutil/enc_key.h"
++ #include "bootutil/sign_key.h"
++-#include "bootutil/crypto/common.h"
++
++ #include "bootutil_priv.h"
++ #include "bootutil/bootutil_log.h"
++@@ -231,7 +233,7 @@ int bootutil_aes_ctr_set_key(bootutil_aes_ctr_context *ctx, const uint8_t *k)
++     return 0;
++ }
++
++-#if defined(MCUBOOT_ENC_IMAGES)
+++#if defined(MCUBOOT_ENC_IMAGES) && (defined(MCUBOOT_ENCRYPT_EC256) || defined(MCUBOOT_ENCRYPT_X25519))
++ extern const struct bootutil_key bootutil_enc_key;
++ /*
++  * Decrypt an encryption key TLV.
++@@ -422,6 +424,9 @@ boot_decrypt_key(const uint8_t *buf, uint8_t *enckey)
++     return 0;
++ }
++
+++#endif /* defined(MCUBOOT_ENC_IMAGES) && (EC256 || X25519) */
+++
+++#if defined(MCUBOOT_ENC_IMAGES)
++ int bootutil_aes_ctr_encrypt(bootutil_aes_ctr_context *ctx, uint8_t *counter,
++         const uint8_t *m, uint32_t mlen, size_t blk_off, uint8_t *c)
++ {
++diff --git a/boot/bootutil/src/swap_misc.c b/boot/bootutil/src/swap_misc.c
++index c00f281..26a12b4 100644
++--- a/boot/bootutil/src/swap_misc.c
+++++ b/boot/bootutil/src/swap_misc.c
++@@ -129,7 +129,8 @@ swap_status_init(const struct boot_loader_state *state,
++         assert(rc == 0);
++     }
++
++-    if (swap_state.image_ok == BOOT_FLAG_SET) {
+++    if (swap_state.image_ok == BOOT_FLAG_SET &&
+++        bs->swap_type == BOOT_SWAP_TYPE_PERM) {
++         rc = boot_write_image_ok(fap);
++         assert(rc == 0);
++     }
++diff --git a/scripts/imgtool/image.py b/scripts/imgtool/image.py
++index 04036b2..f5fe860 100755
++--- a/scripts/imgtool/image.py
+++++ b/scripts/imgtool/image.py
++@@ -43,7 +43,7 @@ from intelhex import IntelHex
++ from . import keys
++ from . import version as versmod
++ from .boot_record import create_sw_component_data
++-from .keys import ecdsa, rsa, x25519
+++from .keys import ecdsa, rsa, x25519, AESKW
++
++ IMAGE_MAGIC = 0x96f3b83d
++ IMAGE_HEADER_SIZE = 32
++@@ -782,6 +782,11 @@ class Image:
++                     tlv.add('ENCX25519', enctlv)
++                 else:
++                     tlv.add('ENCX25519_SHA512', enctlv)
+++            elif isinstance(enckey, AESKW):
+++                from cryptography.hazmat.primitives.keywrap import aes_key_wrap
+++                wrapped = aes_key_wrap(enckey.keybytes, plainkey)
+++                self.enctlv_len = len(wrapped)
+++                tlv.add('ENCKW', wrapped)
++
++             if not clear:
++                 nonce = bytes([0] * 16)
++diff --git a/scripts/imgtool/keys/__init__.py b/scripts/imgtool/keys/__init__.py
++index e816241..7845663 100644
++--- a/scripts/imgtool/keys/__init__.py
+++++ b/scripts/imgtool/keys/__init__.py
++@@ -19,6 +19,8 @@
++ Cryptographic key management for imgtool.
++ """
++
+++import base64
+++
++ from cryptography.hazmat.backends import default_backend
++ from cryptography.hazmat.primitives import serialization
++ from cryptography.hazmat.primitives.asymmetric.ec import (
++@@ -33,6 +35,7 @@ from .ecdsa import ECDSA256P1, ECDSA384P1, ECDSA256P1Public, ECDSA384P1Public, E
++ from .ed25519 import Ed25519, Ed25519Public, Ed25519UsageError
++ from .rsa import RSA, RSA_KEY_SIZES, RSAPublic, RSAUsageError
++ from .x25519 import X25519, X25519Public, X25519UsageError
+++from .general import AESKW
++
++ __all__ = [
++     "ECDSA256P1",
++@@ -50,6 +53,7 @@ __all__ = [
++     "X25519",
++     "X25519Public",
++     "X25519UsageError",
+++    "AESKW",
++ ]
++
++
++@@ -78,9 +82,19 @@ def load(path, passwd=None):
++     except ValueError:
++         # This seems to happen if the key is a public key, let's try
++         # loading it as a public key.
++-        pk = serialization.load_pem_public_key(
++-                raw_pem,
++-                backend=default_backend())
+++        try:
+++            pk = serialization.load_pem_public_key(
+++                    raw_pem,
+++                    backend=default_backend())
+++        except ValueError:
+++            # Not PEM: treat the file as a raw base64-encoded AES-KW KEK.
+++            try:
+++                raw = base64.b64decode(raw_pem.strip(), validate=True)
+++            except Exception:
+++                raw = None
+++            if raw is not None and len(raw) in (16, 24, 32):
+++                return AESKW(raw)
+++            raise Exception("Unknown key type: not PEM and not a raw AES-KW key")
++
++     if isinstance(pk, RSAPrivateKey):
++         if pk.key_size not in RSA_KEY_SIZES:
++diff --git a/scripts/imgtool/keys/general.py b/scripts/imgtool/keys/general.py
++index fdaab14..ecff0cc 100644
++--- a/scripts/imgtool/keys/general.py
+++++ b/scripts/imgtool/keys/general.py
++@@ -28,6 +28,17 @@ class FileHandler:
++             self.file.close()
++
++
+++class AESKW:
+++    """Symmetric AES key-encryption key used to wrap the per-image key
+++    with AES-KW (RFC 3394) when encrypting an image."""
+++
+++    def __init__(self, keybytes):
+++        if len(keybytes) not in (16, 24, 32):
+++            raise ValueError("AES-KW KEK must be 16, 24 or 32 bytes, got %d"
+++                             % len(keybytes))
+++        self.keybytes = keybytes
+++
+++
++ class KeyClass:
++     def _emit(self, header, trailer, encoded_bytes, indent, file=sys.stdout,
++               len_format=None):

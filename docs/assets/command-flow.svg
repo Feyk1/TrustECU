@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 420" role="img" aria-labelledby="title desc">
+  <title id="title">How a signed command is authorized</title>
+  <desc id="desc">The host sends a signed command. The non-secure gateway forwards it. The secure partition verifies the signature and counter and returns only a result. Keys never leave the secure world.</desc>
+  <style>
+    .box { stroke: #334155; stroke-width: 2; rx: 12; ry: 12; fill: #f8fafc; }
+    .host { fill: #e0e7ff; } .ns { fill: #fee2e2; } .s { fill: #dcfce7; }
+    .t { font: bold 16px sans-serif; fill: #0f172a; }
+    .l { font: 13px sans-serif; fill: #1e293b; }
+    .m { font: 12px monospace; fill: #334155; }
+    .packet { fill: #2563eb; }
+    .result { fill: #16a34a; font: bold 14px sans-serif; }
+    @keyframes travel {
+      0% { offset-distance: 0%; }
+      45% { offset-distance: 100%; }
+      55% { offset-distance: 100%; }
+      100% { offset-distance: 0%; }
+    }
+    .traveler { offset-path: path('M 120 220 L 440 220 L 770 220'); animation: travel 4s linear infinite; }
+    .label { opacity: 0; animation: fade 4s linear infinite; }
+    .l1 { animation-delay: 0s; }
+    .l2 { animation-delay: 1.4s; }
+    .l3 { animation-delay: 2.8s; }
+    @keyframes fade { 0% { opacity: 0; } 20% { opacity: 1; } 40% { opacity: 0; } 100% { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) {
+      .traveler { animation: none; offset-distance: 50%; }
+      .label { animation: none; opacity: 1; }
+    }
+  </style>
+  <rect x="20" y="120" width="200" height="200" class="box host" />
+  <text x="120" y="155" text-anchor="middle" class="t">Host</text>
+  <text x="120" y="185" text-anchor="middle" class="l">signs the command</text>
+  <text x="120" y="205" text-anchor="middle" class="l">with the private key</text>
+
+  <rect x="340" y="120" width="200" height="200" class="box ns" />
+  <text x="440" y="155" text-anchor="middle" class="t">Non-secure</text>
+  <text x="440" y="185" text-anchor="middle" class="l">parses and forwards</text>
+  <text x="440" y="205" text-anchor="middle" class="l">cannot decide</text>
+
+  <rect x="660" y="120" width="220" height="200" class="box s" />
+  <text x="770" y="155" text-anchor="middle" class="t">Secure (vehicle_policy)</text>
+  <text x="770" y="185" text-anchor="middle" class="l">verify signature</text>
+  <text x="770" y="205" text-anchor="middle" class="l">verify counter</text>
+  <text x="770" y="225" text-anchor="middle" class="l">apply policy</text>
+  <text x="770" y="260" text-anchor="middle" class="result">ALLOW / DENY / REPLAY</text>
+
+  <circle cx="0" cy="0" r="10" class="packet traveler" />
+  <text x="280" y="195" text-anchor="middle" class="label l1 m">signed command</text>
+  <text x="600" y="195" text-anchor="middle" class="label l2 m">PSA IPC</text>
+  <text x="600" y="245" text-anchor="middle" class="label l3 m">result only</text>
+
+  <text x="450" y="375" text-anchor="middle" class="l">Keys and the calibration secret stay in the secure world. The caller receives only the result.</text>
+</svg>

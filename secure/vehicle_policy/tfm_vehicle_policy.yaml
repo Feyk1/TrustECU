@@ -1,0 +1,33 @@
+#-------------------------------------------------------------------------------
+# TrustECU vehicle_policy secure partition manifest.
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# One connection-based IPC service, three function IDs. Application RoT so the
+# PRoT (Crypto, ITS, SPM) is isolated from it at TF-M isolation level 2.
+# [HUMAN REVIEW] SID, stack, type and dependencies are security-relevant.
+#-------------------------------------------------------------------------------
+
+{
+  "psa_framework_version": 1.1,
+  "name": "TFM_SP_VEHICLE_POLICY",
+  "type": "APPLICATION-ROT",
+  "priority": "NORMAL",
+  "model": "IPC",
+  "entry_point": "vehicle_policy_main",
+  "stack_size": "0x2000",
+  "services": [
+    {
+      "name": "TFM_VEHICLE_POLICY_SERVICE",
+      "sid": "0x00001001",
+      "connection_based": true,
+      "non_secure_clients": true,
+      "version": 1,
+      "version_policy": "STRICT"
+    }
+  ],
+  "dependencies": [
+    "TFM_CRYPTO",
+    "TFM_INTERNAL_TRUSTED_STORAGE_SERVICE"
+  ]
+}
